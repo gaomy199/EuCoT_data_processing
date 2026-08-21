@@ -14,8 +14,8 @@ RoboTwin 2.0 → LeRobot v2.1 版：在 head_camera 视频上人工点击夹爪�
 操作键：鼠标左键点夹爪中心；c 确认并记录，s 跳过，r 重新点，q 退出并保存。
 
 用法：注意要修改手臂是right/left
-  python annotator_robotwin2.py --root <本体转换目录> --arm right --episode 0 --interval 8 --output ann_franka_ep0.csv
-  python annotator_robotwin2.py --root .\lerobot_out\robotwin_beat_block_hammer_arx_clean --arm left --episode 0 --interval 8 --output ann_arx_ep0.csv
+  python annotator_robotwin2.py --root <本体转换目录> --arm right --episode 0 --interval 8 --scale 4 --output ann_franka_ep0.csv
+  python annotator_robotwin2.py --root .\lerobot_out\robotwin_beat_block_hammer_arx_clean --arm left --episode 0 --interval 8 --scale 4 --output ann_arx_ep0.csv
   """
 import os
 import argparse
@@ -41,10 +41,11 @@ def slice_arm(endpose_row, arm):
 
 
 class VideoAnnotator:
-    def __init__(self, video_path, parquet_path, arm, interval=8, output_csv='annotations.csv'):
+    def __init__(self, video_path, parquet_path, arm, interval=8, output_csv='annotations.csv', scale=3.0):
         self.video_path = video_path
         self.parquet_path = parquet_path
         self.arm = arm
+        self.scale = float(scale)
         self.interval = interval
         self.output_csv = output_csv
 
@@ -77,7 +78,7 @@ class VideoAnnotator:
 
     def mouse_callback(self, event, x, y, flags, param):
         if event == cv2.EVENT_LBUTTONDOWN:
-            self.click_point = (x, y)
+            self.click_point = (int(round(x / self.scale)), int(round(y / self.scale)))
             self.display_frame()
 
     def get_ee_at_frame(self, frame_idx):
@@ -87,15 +88,20 @@ class VideoAnnotator:
         if self.current_frame is None:
             return
         img = self.current_frame.copy()
+        if self.scale != 1.0:
+            img = cv2.resize(img, None, fx=self.scale, fy=self.scale,
+                             interpolation=cv2.INTER_LINEAR)
+        H = img.shape[0]
         if self.click_point is not None:
-            u, v = self.click_point
-            cv2.circle(img, (u, v), 6, (0, 255, 0), -1)
-            cv2.putText(img, f"({u}, {v})", (u + 10, v - 10),
+            u, v = self.click_point                                    # 原图坐标（存 CSV 用这个）
+            du, dv = int(round(u * self.scale)), int(round(v * self.scale))  # 放大后的显示坐标
+            cv2.circle(img, (du, dv), 6, (0, 255, 0), -1)
+            cv2.putText(img, f"({u}, {v})", (du + 10, dv - 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         cv2.putText(img, f"Frame {self.frame_idx}  arm={self.arm}", (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
         cv2.putText(img, "click gripper center | c=confirm  s=skip  r=reset  q=quit",
-                    (10, max(20, self.height - 12)),
+                    (10, max(20, H - 12)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
         cv2.imshow(self.window_name, img)
 
@@ -169,13 +175,14 @@ def main():
     ap.add_argument('--episode', type=int, default=0)
     ap.add_argument('--interval', type=int, default=8, help='每隔多少帧标一帧')
     ap.add_argument('--output', default='annotations.csv')
+    ap.add_argument('--scale', type=float, default=3.0, help='标注窗口放大倍数（不影响存入 CSV 的原图坐标）')
     args = ap.parse_args()
 
     ep = args.episode
     parquet = os.path.join(args.root, 'data', 'chunk-000', f'episode_{ep:06d}.parquet')
     video = os.path.join(args.root, 'videos', 'chunk-000',
                          f'observation.images.{args.camera}', f'episode_{ep:06d}.mp4')
-    VideoAnnotator(video, parquet, args.arm, args.interval, args.output).run()
+    VideoAnnotator(video, parquet, args.arm, args.interval, args.output, args.scale).run()
 
 
 if __name__ == "__main__":
